@@ -46,7 +46,10 @@ export interface JadwalIbadah {
   tema: string;
   pemimpin: string;
   keterangan: string | null;
+  host_anggota_id: string | null;
+  acara_tambahan: string | null;
   created_at: string;
+  host?: Pick<Anggota, 'id' | 'nama_kel' | 'alamat' | 'latitude' | 'longitude'> | null;
 }
 
 export interface Pengumuman {
