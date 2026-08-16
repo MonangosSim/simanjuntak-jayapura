@@ -1,11 +1,13 @@
 import { useEffect, useState } from 'react';
 import { supabase } from '@/lib/supabase';
 import { useAuth } from '@/contexts/AuthContext';
-import type { JadwalIbadah } from '@/types';
-import { Calendar, Plus, Pencil, Trash2, X, MapPin, Clock, User } from 'lucide-react';
+import type { JadwalIbadah, Anggota } from '@/types';
+import { Calendar, Plus, Pencil, Trash2, X, MapPin, Clock, User, ChevronDown, Home, Sparkles } from 'lucide-react';
+import MapPreview from '@/components/MapPreview';
 
 const emptyForm = {
   tanggal: '', waktu: '09:00', tempat: '', tema: '', pemimpin: '', keterangan: '',
+  host_anggota_id: '' as string, acara_tambahan: '' as string,
 };
 
 export default function JadwalIbadahPage() {
@@ -13,6 +15,7 @@ export default function JadwalIbadahPage() {
   const isAdmin = user?.role === 'admin';
 
   const [list, setList] = useState<JadwalIbadah[]>([]);
+  const [anggotaList, setAnggotaList] = useState<Anggota[]>([]);
   const [loading, setLoading] = useState(true);
   const [showModal, setShowModal] = useState(false);
   const [editId, setEditId] = useState<string | null>(null);
@@ -26,15 +29,24 @@ export default function JadwalIbadahPage() {
     setLoading(true);
     const { data } = await supabase
       .from('jadwal_ibadah')
-      .select('*')
+      .select('*, host:host_anggota_id(id, nama_kel, alamat, latitude, longitude)')
       .order('tanggal');
-    if (data) setList(data);
+    if (data) setList(data as JadwalIbadah[]);
+
+    const { data: anggota } = await supabase
+      .from('anggota')
+      .select('id, nama_kel, alamat, latitude, longitude')
+      .order('nama_kel');
+    if (anggota) setAnggotaList(anggota as Anggota[]);
+
     setLoading(false);
   };
 
   const today = new Date().toISOString().split('T')[0];
   const upcoming = list.filter(j => j.tanggal >= today);
   const past = list.filter(j => j.tanggal < today);
+
+  const selectedHost = anggotaList.find(a => a.id === form.host_anggota_id) || null;
 
   const openAdd = () => {
     setEditId(null);
@@ -48,6 +60,8 @@ export default function JadwalIbadahPage() {
     setForm({
       tanggal: j.tanggal, waktu: j.waktu?.slice(0, 5) ?? '09:00',
       tempat: j.tempat, tema: j.tema, pemimpin: j.pemimpin, keterangan: j.keterangan ?? '',
+      host_anggota_id: j.host_anggota_id ?? '',
+      acara_tambahan: j.acara_tambahan ?? '',
     });
     setFormError('');
     setShowModal(true);
@@ -60,16 +74,27 @@ export default function JadwalIbadahPage() {
   };
 
   const handleSave = async () => {
-    if (!form.tanggal || !form.tempat.trim() || !form.tema.trim() || !form.pemimpin.trim()) {
-      setFormError('Tanggal, tempat, tema, dan pemimpin wajib diisi.'); return;
+    if (!form.tanggal || !form.tema.trim() || !form.pemimpin.trim()) {
+      setFormError('Tanggal, tema, dan pemimpin wajib diisi.'); return;
+    }
+    if (!form.host_anggota_id && !form.tempat.trim()) {
+      setFormError('Pilih anggota sebagai tempat atau isi alamat tempat secara manual.'); return;
+    }
+    if (form.acara_tambahan.length > 200) {
+      setFormError('Acara tambahan maksimal 200 karakter.'); return;
     }
     setSaving(true);
     setFormError('');
 
+    const host = anggotaList.find(a => a.id === form.host_anggota_id);
+    const tempatFinal = host ? host.nama_kel : form.tempat;
+
     const payload = {
       tanggal: form.tanggal, waktu: form.waktu,
-      tempat: form.tempat, tema: form.tema,
+      tempat: tempatFinal, tema: form.tema,
       pemimpin: form.pemimpin, keterangan: form.keterangan || null,
+      host_anggota_id: form.host_anggota_id || null,
+      acara_tambahan: form.acara_tambahan || null,
     };
 
     if (editId) {
@@ -110,6 +135,11 @@ export default function JadwalIbadahPage() {
                 <MapPin size={14} className="text-green-500 flex-shrink-0" />
                 <span>{j.tempat}</span>
               </div>
+              {j.host?.alamat && (
+                <div className="flex items-start gap-2 text-xs text-gray-500 pl-6">
+                  <span className="italic">{j.host.alamat}</span>
+                </div>
+              )}
               <div className="flex items-center gap-2 text-sm text-gray-600">
                 <User size={14} className="text-purple-500 flex-shrink-0" />
                 <span>{j.pemimpin}</span>
@@ -117,6 +147,12 @@ export default function JadwalIbadahPage() {
             </div>
             {j.keterangan && (
               <p className="mt-2 text-xs text-gray-500 bg-gray-50 rounded-lg px-2.5 py-1.5 italic">{j.keterangan}</p>
+            )}
+            {j.acara_tambahan && (
+              <p className="mt-2 text-xs text-amber-700 bg-amber-50 border border-amber-100 rounded-lg px-2.5 py-1.5 flex items-start gap-1.5">
+                <Sparkles size={13} className="mt-0.5 flex-shrink-0" />
+                <span>{j.acara_tambahan}</span>
+              </p>
             )}
           </div>
           {isAdmin && (
@@ -196,37 +232,98 @@ export default function JadwalIbadahPage() {
       {/* Modal */}
       {showModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
-          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-md">
-            <div className="flex items-center justify-between px-6 py-4 border-b">
+          <div className="bg-white rounded-2xl shadow-2xl w-full max-w-lg max-h-[90vh] overflow-y-auto">
+            <div className="flex items-center justify-between px-6 py-4 border-b sticky top-0 bg-white z-10">
               <h3 className="font-bold text-gray-800">{editId ? 'Edit Jadwal' : 'Tambah Jadwal Ibadah'}</h3>
               <button onClick={() => setShowModal(false)} className="text-gray-400 hover:text-gray-600"><X size={22} /></button>
             </div>
             <div className="px-6 py-5 space-y-4">
+              {/* Tanggal & Jam */}
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-semibold text-gray-600 mb-1">Tanggal *</label>
                   <input type="date" value={form.tanggal} onChange={e => setForm(p => ({ ...p, tanggal: e.target.value }))} className={inputCls} />
                 </div>
                 <div>
-                  <label className="block text-xs font-semibold text-gray-600 mb-1">Waktu *</label>
+                  <label className="block text-xs font-semibold text-gray-600 mb-1">Jam *</label>
                   <input type="time" value={form.waktu} onChange={e => setForm(p => ({ ...p, waktu: e.target.value }))} className={inputCls} />
                 </div>
               </div>
-              {[
-                { key: 'tema', label: 'Tema / Judul Ibadah *', placeholder: 'Masukkan tema ibadah' },
-                { key: 'tempat', label: 'Tempat *', placeholder: 'Lokasi ibadah' },
-                { key: 'pemimpin', label: 'Pemimpin Ibadah *', placeholder: 'Nama pemimpin' },
-              ].map(f => (
-                <div key={f.key}>
-                  <label className="block text-xs font-semibold text-gray-600 mb-1">{f.label}</label>
-                  <input
-                    value={(form as any)[f.key]}
-                    onChange={e => setForm(p => ({ ...p, [f.key]: e.target.value }))}
-                    className={inputCls}
-                    placeholder={f.placeholder}
+
+              {/* Tema */}
+              <div>
+                <label className="block text-xs font-semibold text-gray-600 mb-1">Tema / Judul Ibadah *</label>
+                <input
+                  value={form.tema}
+                  onChange={e => setForm(p => ({ ...p, tema: e.target.value }))}
+                  className={inputCls}
+                  placeholder="Masukkan tema ibadah"
+                />
+              </div>
+
+              {/* Pemimpin */}
+              <div>
+                <label className="block text-xs font-semibold text-gray-600 mb-1">Pemimpin Ibadah *</label>
+                <input
+                  value={form.pemimpin}
+                  onChange={e => setForm(p => ({ ...p, pemimpin: e.target.value }))}
+                  className={inputCls}
+                  placeholder="Nama pemimpin"
+                />
+              </div>
+
+              {/* Tempat - pilih anggota */}
+              <div>
+                <label className="block text-xs font-semibold text-gray-600 mb-1">Tempat (Pilih Anggota)</label>
+                <div className="relative">
+                  <Home size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none" />
+                  <select
+                    value={form.host_anggota_id}
+                    onChange={e => setForm(p => ({ ...p, host_anggota_id: e.target.value, tempat: '' }))}
+                    className={`${inputCls} pl-9 appearance-none`}
+                  >
+                    <option value="">-- Pilih anggota atau isi manual --</option>
+                    {anggotaList.map(a => (
+                      <option key={a.id} value={a.id}>{a.nama_kel}</option>
+                    ))}
+                  </select>
+                  <ChevronDown size={15} className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none" />
+                </div>
+              </div>
+
+              {/* Alamat otomatis muncul */}
+              {selectedHost && (
+                <div className="bg-blue-50 border border-blue-100 rounded-xl p-3 space-y-2">
+                  <div className="flex items-start gap-2">
+                    <MapPin size={15} className="text-blue-600 mt-0.5 flex-shrink-0" />
+                    <div className="text-sm">
+                      <p className="font-semibold text-gray-700">{selectedHost.nama_kel}</p>
+                      <p className="text-gray-600 text-xs mt-0.5">{selectedHost.alamat || 'Alamat belum diisi'}</p>
+                    </div>
+                  </div>
+                  <MapPreview
+                    latitude={selectedHost.latitude}
+                    longitude={selectedHost.longitude}
+                    height="160px"
+                    label={selectedHost.alamat || selectedHost.nama_kel}
                   />
                 </div>
-              ))}
+              )}
+
+              {/* Tempat manual jika tidak pilih anggota */}
+              {!form.host_anggota_id && (
+                <div>
+                  <label className="block text-xs font-semibold text-gray-600 mb-1">Atau Isi Tempat Manual</label>
+                  <input
+                    value={form.tempat}
+                    onChange={e => setForm(p => ({ ...p, tempat: e.target.value }))}
+                    className={inputCls}
+                    placeholder="Lokasi ibadah"
+                  />
+                </div>
+              )}
+
+              {/* Keterangan */}
               <div>
                 <label className="block text-xs font-semibold text-gray-600 mb-1">Keterangan</label>
                 <textarea
@@ -237,9 +334,45 @@ export default function JadwalIbadahPage() {
                   placeholder="Keterangan tambahan (opsional)"
                 />
               </div>
+
+              {/* Tombol Acara Tambahan */}
+              <div>
+                {!form.acara_tambahan && (
+                  <button
+                    type="button"
+                    onClick={() => setForm(p => ({ ...p, acara_tambahan: ' ' }))}
+                    className="flex items-center gap-1.5 text-sm font-medium text-amber-700 hover:text-amber-800 border border-amber-200 hover:border-amber-400 bg-amber-50 hover:bg-amber-100 px-3 py-2 rounded-xl transition w-full justify-center"
+                  >
+                    <Sparkles size={15} /> Acara Tambahan
+                  </button>
+                )}
+                {form.acara_tambahan !== '' && form.acara_tambahan !== ' ' && (
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between">
+                      <label className="block text-xs font-semibold text-amber-700">Acara Tambahan (maks. 200 karakter)</label>
+                      <button
+                        type="button"
+                        onClick={() => setForm(p => ({ ...p, acara_tambahan: '' }))}
+                        className="text-xs text-gray-400 hover:text-red-500"
+                      >
+                        Hapus
+                      </button>
+                    </div>
+                    <textarea
+                      value={form.acara_tambahan}
+                      onChange={e => setForm(p => ({ ...p, acara_tambahan: e.target.value.slice(0, 200) }))}
+                      className={`${inputCls} resize-none border-amber-200 focus:ring-amber-400`}
+                      rows={3}
+                      placeholder="Tulis acara tambahan (maksimal 200 karakter)"
+                    />
+                    <p className="text-right text-xs text-gray-400">{form.acara_tambahan.length}/200</p>
+                  </div>
+                )}
+              </div>
+
               {formError && <div className="bg-red-50 border border-red-200 text-red-700 text-sm px-4 py-2 rounded-xl">{formError}</div>}
             </div>
-            <div className="flex justify-end gap-3 px-6 py-4 border-t bg-gray-50 rounded-b-2xl">
+            <div className="flex justify-end gap-3 px-6 py-4 border-t bg-gray-50 rounded-b-2xl sticky bottom-0">
               <button onClick={() => setShowModal(false)} className="px-4 py-2 text-sm text-gray-600 font-medium">Batal</button>
               <button
                 onClick={handleSave} disabled={saving}
